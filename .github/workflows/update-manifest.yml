@@ -1,0 +1,84 @@
+name: Update Stickers Manifest
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'stickers/**'
+      - '.github/workflows/update-manifest.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate manifest.json
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import pathlib
+
+          MIME_MAP = {
+              ".png": "image/png",
+              ".webp": "image/webp",
+              ".gif": "image/gif",
+              ".jpg": "image/jpeg",
+              ".jpeg": "image/jpeg",
+          }
+
+          stickers_dir = pathlib.Path("stickers")
+          stickers_dir.mkdir(exist_ok=True)
+
+          items = []
+          for p in sorted(stickers_dir.rglob("*"), key=lambda x: x.as_posix().lower()):
+              if not p.is_file():
+                  continue
+              ext = p.suffix.lower()
+              if ext not in MIME_MAP:
+                  continue
+              rel = p.as_posix()
+              stat = p.stat()
+              if stat.st_size <= 0 or stat.st_size > 12 * 1024 * 1024:
+                  continue
+              sid = hashlib.sha1(rel.encode("utf-8")).hexdigest()[:12]
+              label = p.stem.replace("_", " ").replace("-", " ").strip().title()
+              items.append({
+                  "id": sid,
+                  "name": label or p.stem,
+                  "file": rel,
+                  "mime": MIME_MAP[ext],
+                  "size": stat.st_size,
+              })
+
+          manifest = {
+              "version": 1,
+              "updatedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "stickers": items,
+          }
+          pathlib.Path("manifest.json").write_text(
+              json.dumps(manifest, indent=2) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Wrote manifest.json with {len(items)} sticker(s).")
+          PY
+
+      - name: Commit updated manifest.json
+        run: |
+          if git diff --quiet manifest.json; then
+            echo "manifest.json unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add manifest.json
+          git commit -m "Update manifest.json [skip ci]"
+          git push
